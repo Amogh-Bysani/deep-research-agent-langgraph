@@ -8,6 +8,7 @@ good ones.
 import json
 import re
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
@@ -35,6 +36,8 @@ def fake_reply(messages) -> AIMessage:
         reply = json.dumps({"subquestions": ["What is it?", "Why does it matter?"], "outline": ["Basics"]})
     elif system == prompts.EXTRACTOR_SYSTEM:
         reply = json.dumps({"bullets": ["A fact"], "quote": None, "relevance": "On topic", "caveats": ["Stub data"]})
+    elif system == prompts.GAP_FINDER_SYSTEM:
+        reply = json.dumps({"questions": []})
     elif system == prompts.COVE_COMPILER_SYSTEM:
         # fenced on purpose: real models do this even when told not to
         claims = [{"claim": "The first page describes the topic in general terms", "verification_query": "topic"}]
@@ -54,4 +57,16 @@ def fake_llm():
 
 @pytest.fixture(autouse=True)
 def no_real_models(monkeypatch, fake_llm):
-    monkeypatch.setattr("agent.graph.make_llm", lambda model: fake_llm)
+    monkeypatch.setattr("agent.llm.chat_model", lambda name: fake_llm)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(request):
+        raise httpx.ConnectError("tests don't use the network")
+
+    monkeypatch.setattr("agent.fetch.new_client", lambda: httpx.Client(transport=httpx.MockTransport(refuse)))
+    monkeypatch.setattr(
+        "agent.fetch.socket.getaddrinfo",
+        lambda host, port, **_: [(2, 1, 6, "", ("10.0.0.5" if host.startswith("intranet") else "93.184.216.34", port))],
+    )

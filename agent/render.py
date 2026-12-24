@@ -128,12 +128,17 @@ def render_audit(
     return "\n".join(lines) + "\n"
 
 
-def render_checklist(checks: list[ClaimCheck]) -> str:
-    # the table added to the end of a generated report
-    lines = ["## Verification Checklist", "", "| Claim | Result | Sources | Quote |", "|---|---|---|---|"]
+def render_checklist(checks: list[ClaimCheck], corrections: list[dict]) -> str:
+    # added to the end of a generated report; `checks` describe its final text
+    lines = ["## Verification Checklist"]
+    if checks:
+        lines += ["", "| Claim | Result | Sources | Quote |", "|---|---|---|---|"]
     for check in checks:
         quote = next((f'"{_cell(v.quote)}" [{v.page}]' for v in check.verdicts if v.quote and v.cited), "")
         lines.append(
             f"| {_cell(check.claim)} | {STATUS_LABELS[check.status]} | {describe_sources(check)} | {quote} |"
         )
+    if corrections:
+        lines += ["", "Reworded or removed after checking:", ""]
+        lines += [f"- {_cell(c['claim'])} ({STATUS_LABELS[c['status']].lower()})" for c in corrections]
     return "\n".join(lines)

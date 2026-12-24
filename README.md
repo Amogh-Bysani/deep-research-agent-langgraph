@@ -1,26 +1,52 @@
 # deep-research-agent-langgraph
-A LangGraph-based deep research agent that writes source-grounded reports, and an auditor that checks any report's citations and counts how many separate sources are really behind them.
+A deep research agent built on LangGraph. It searches in parallel, goes back for what it missed, and checks its own citations before finishing. The citation check is a separate graph you can add to your own LangGraph app or run on any markdown report.
 ---
 
 ## Features
 
-- **Web-grounded research** using search APIs (Tavily or stub mode)
-- **Explicit LangGraph pipeline** for planning, searching, extraction, writing, and verification
-- **Citation audit** for any markdown report, from this agent or another tool
-- **Repeated-source detection**: five links to one press release count as one source
-- **Optional CoVe (Chain-of-Verification)** layer that checks key claims against the pages they cite
+- **Parallel steps**: every search, page and claim check is its own LangGraph task
+- **Search loop**: reviews its notes, then searches again for gaps
+- **Correction loop** (`--cove`): fixes claims their sources don't support, then checks the new wording
+- **Citation check as a subgraph**: `builder.add_node("check_citations", audit_graph)`
+- **Resume**: a run that crashes or is stopped continues from the last finished step
+- **Plan review**: pause to edit the planned searches before they run
+- **Live progress** in the CLI and Streamlit app, streamed from the graph
+- **LangGraph Studio** support, with every setting as a form
 - **Multiple report styles** (`default`, `executive`, `academic`, `bullet`)
-- **CLI interface** for fast iteration
-- **Minimal Streamlit UI** for interactive usage
-- **LangSmith tracing support** for debugging and inspection
-- **Stub search provider** for testing without API calls
+- **Stub search provider** for testing without a search key
 
 ---
 
-## High-Level Flow
-plan → search → extract → draft → (optional) verify → revise
+## How it works
 
-Each step reads from and writes to an explicit shared state, making the pipeline easy to debug, modify, and extend.
+```mermaid
+graph TD
+    start([query]) --> plan[plan_research] --> review["review_plan<br/>(can pause for you)"]
+    review --> search["search_web<br/>one per question"]
+    search --> choose[choose_sources] --> read["read_source<br/>one per page"] --> gaps{find_gaps}
+    gaps -->|gaps left| search
+    gaps -->|enough| draft[draft_report]
+    draft -->|without --cove| finish[finish_report]
+    draft -->|with --cove| pick[pick_claims]
+    pick --> evidence["search_evidence<br/>one per claim"] --> gather[gather_pages] --> compare
+    subgraph check_citations [check_citations subgraph]
+        compare[compare_pages] --> judge["judge_claim<br/>one per claim and page"] --> combine[combine_results]
+    end
+    combine --> record{record_checks}
+    record -->|problems| revise[revise_report] --> pick
+    record -->|all fine, or limit reached| finish
+```
+
+| LangGraph feature | What it does here |
+|---|---|
+| `Send` | Runs searches, page reads and claim checks at the same time |
+| Conditional edges | Loop back to search for gaps, and to re-check after a correction |
+| Subgraph | The citation check, shared by the agent, the `research-audit` command and your own graphs |
+| Checkpointer | Saves each finished step, so `--resume` only repeats what didn't finish |
+| `interrupt` | Pauses for plan review |
+| `RetryPolicy` | Retries rate limits, timeouts and server errors, only for the step that failed |
+| Runtime context | Holds the settings, so one compiled graph serves every run |
+| Custom streaming | Progress lines, including those from inside the subgraph |
 
 ---
 ## Installation
@@ -41,6 +67,7 @@ source .venv/bin/activate
 ```bash
 pip install -e .          # command line
 pip install -e ".[ui]"    # with the Streamlit app
+pip install -e ".[studio]"  # with LangGraph Studio (Python 3.11 or newer)
 ```
 
 ## Environment Variables
@@ -85,21 +112,65 @@ research "Your query here" \
 | Flag | Description |
 |------|-------------|
 | `--search-provider {tavily, stub}` | Search backend to use |
-| `--max-searches N` | Maximum number of search queries |
+| `--max-searches N` | Questions in the first round of searching (default 6) |
+| `--max-rounds N` | Search rounds; later ones follow up on gaps with up to 3 questions each (default 2, use 1 to turn off) |
 | `--max-sources N` | Maximum sources to include |
 | `--style {default, executive, academic, bullet}` | Report format style |
 | `--model NAME` | Model that plans and writes (default `gpt-4o`) |
 | `--verify-model NAME` | Model that checks claims (default `gpt-4o-mini`) |
-| `--cove` | Check key claims against the pages they cite |
+| `--review-plan` | Edit the planned searches before they run |
+| `--cove` | Check key claims against the pages they cite, and correct the report |
+| `--max-revisions N` | With `--cove`, how many times the report can be corrected (default 1) |
+| `--resume ID` | Continue a run that stopped or was paused |
 | `--output report.md` | Save report to file |
 | `--interactive` | Prompt for input |
 
-## Audit an existing report
+### Stopping and resuming
 
-`research-audit` reads a markdown report, opens every page it cites, and answers two questions:
+Finished steps are saved in `.research/runs.sqlite` in the current folder. If a run stops, the command prints how to continue it:
+
+```
+Error: Connection error.
+Finished steps are saved. To continue: research --resume 564466b7
+```
+
+The run keeps its original settings and is deleted from the file once it finishes.
+
+## Use the citation check in your own graph
+
+`audit_graph` is a compiled LangGraph graph. Add it as a node to any graph whose state has a `report` key holding markdown with citations:
+
+```python
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from agent import audit_graph
+
+class State(TypedDict):
+    report: str
+    checks: list[dict]  # filled in by audit_graph
+
+def needs_work(state: State) -> str:
+    return "write" if any(c["status"] == "contradicted" for c in state["checks"]) else END
+
+builder = StateGraph(State)
+builder.add_node("write", write_report)  # your node
+builder.add_node("check_citations", audit_graph)
+builder.add_edge(START, "write")
+builder.add_edge("write", "check_citations")
+builder.add_conditional_edges("check_citations", needs_work)
+```
+
+Each item in `checks` has the claim, a `status` and one verdict per cited page with its quote. Statuses are `supported`, `partial`, `contradicted`, `disputed`, `not_found`, `unclear`, `unreadable` and `uncited`.
+
+The check downloads the cited pages itself. If you already have them, pass `pages` as a list of `{number, url, title, text}`. To change the model, invoke your graph with `context=AuditSettings(verify_model="...")`.
+
+## Check an existing report
+
+`research-audit` runs the same graph on a markdown file from any tool. It opens every page the report cites and answers two questions:
 
 1. **Does the cited page say this?** Each result comes with a quote that is confirmed to be on the page. If the model gives a quote that isn't there, the claim is marked "could not be judged".
-2. **How many separate sources is that?** Pages that copy, quote or credit the same original are grouped, and the likely original is named when there is a sign of it (quotation marks, a link, an earlier date).
+2. **How many separate sources is that?** Pages that copy, quote or credit the same original are grouped, so three reprints of one press release don't look like three confirmations.
 
 ```bash
 research-audit report.md                  # full audit, needs OPENAI_API_KEY
@@ -126,6 +197,7 @@ research-audit examples/audit/report.md --pages examples/audit/pages.json --sour
 | `--pages FILE` | Save fetched pages to a JSON file and reuse them, so an audit can be repeated |
 | `--max-claims N` | Most statements to check (default 40) |
 | `--verify-model NAME` | Model that reads each page (default `gpt-4o-mini`) |
+| `--resume ID` | Continue an audit that stopped part way |
 | `--json` | Output JSON |
 | `--output FILE` | Write the result to a file |
 
@@ -151,10 +223,18 @@ The UI allows you to:
 - Enter research queries
 - Configure search limits and report style
 - Enable/disable CoVe verification
+- Edit the plan before searching
+- Watch each step as it runs, and continue after an error
 - View and download generated reports
 - Inspect sources and metadata
 
-> **Note:** The progress bar is intentionally simulated to avoid blocking UI responsiveness.
+## LangGraph Studio
+
+```bash
+langgraph dev
+```
+
+This needs the `studio` install and a `.env` file. Studio shows both graphs, `research` and `citation_check`, with the settings as a form. You can step through a run, inspect the state after each node and edit it.
 
 ## Stub Search Mode (Testing)
 
@@ -178,8 +258,12 @@ This is especially helpful when tuning prompts or debugging extraction errors.
 ## Project Structure
 ```
 agent/
-├── graph.py       # LangGraph definition
-├── state.py       # Typed state definition
+├── graph.py       # Research graph
+├── audit_graph.py # Citation check graph, used on its own and as a subgraph
+├── state.py       # Typed state for both graphs
+├── settings.py    # Run settings (LangGraph context)
+├── errors.py      # What to retry, skip or stop on
+├── runs.py        # Saved runs, live progress and resume for the commands
 ├── prompts.py     # All prompt templates
 ├── search.py      # Search provider abstraction
 ├── extract.py     # Source selection & formatting
@@ -187,12 +271,13 @@ agent/
 ├── report.py      # Reads statements and sources out of a markdown report
 ├── fetch.py       # Downloads cited pages safely
 ├── origins.py     # Finds pages that repeat each other (no model)
-├── audit.py       # Checks claims against pages and groups their sources
+├── audit.py       # Judges a claim against a page and groups its sources
 ├── render.py      # Writes audit results in plain language
 ├── llm.py         # Model setup & JSON parsing
 └── audit_cli.py   # `research-audit` command
 
 app.py             # Streamlit UI
+langgraph.json     # LangGraph Studio config
 tests/             # Test suite (offline, no API key)
 evals/             # Accuracy measurements
 examples/          # Sample outputs
@@ -202,7 +287,6 @@ examples/          # Sample outputs
 
 - No explicit source authority scoring yet
 - Citations are writer-managed (not programmatic)
-- No automatic multi-hop follow-up searches
 - Claim checking hasn't been scored against human judgments yet
 
 These are discussed in more detail in [DESIGN.md](DESIGN.md).

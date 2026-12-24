@@ -9,15 +9,14 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from math import log
-from typing import Any, Literal
+from typing import Literal
 
-from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
-from .llm import parse_json, response_text
-from .origins import WEAK_KINDS, Page, PageLink, find_page_links, group_pages
+from .errors import is_rejected
+from .llm import ask, parse_json
+from .origins import WEAK_KINDS, Page, PageLink, group_pages
 from .prompts import CLAIM_JUDGE_SYSTEM, CLAIM_JUDGE_USER
-from .report import Statement
 from .search import extract_domain
 
 Verdict = Literal["supported", "partial", "contradicted", "not_found", "unclear", "unreadable"]
@@ -25,7 +24,6 @@ MODEL_VERDICTS = {"supported", "partial", "contradicted", "not_found"}
 
 EXCERPT_WORDS = 900  # how much of a page the model reads per claim
 CHUNK_WORDS = 120
-MAX_CONCURRENCY = 8
 
 TOKEN = re.compile(r"\w+")
 STOPWORDS = set(
@@ -53,6 +51,7 @@ class PageVerdict:
     credits: str = ""  # who the page itself says this came from
     note: str = ""
     cited: bool = True
+    failed: bool = False  # the model refused this page, so it says nothing about the claim
 
 
 @dataclass
@@ -71,6 +70,16 @@ class ClaimCheck:
     verdicts: list[PageVerdict]
     groups: list[SourceGroup]  # only the pages that support the claim
     hints: list[str] = field(default_factory=list)  # weak signs of sharing, for a person to check
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ClaimCheck":
+        # graph state holds plain dicts
+        return cls(
+            data["claim"], data["status"],
+            [PageVerdict(**v) for v in data["verdicts"]],
+            [SourceGroup(**g) for g in data["groups"]],
+            data["hints"],
+        )
 
 
 def _tokens(text: str) -> list[str]:
@@ -124,14 +133,22 @@ def find_quote(text: str, quote: str) -> tuple[int, int] | None:
     return None if start is None else (start, end)
 
 
-def _read_verdict(reply: Any, page: Page, cited: bool, shortened: bool) -> PageVerdict:
-    # turn a model reply into a verdict, trusting nothing it can't show on the page
-    def unclear(note: str) -> PageVerdict:
-        return PageVerdict(page.number, "unclear", note=note, cited=cited)
+def judge_page(claim: str, context: str, page: Page, cited: bool, model: str | Runnable) -> PageVerdict:
+    # ask the model what one page says about a claim, trusting nothing it can't show on the page
+    def unclear(note: str, failed: bool = False) -> PageVerdict:
+        return PageVerdict(page.number, "unclear", note=note, cited=cited, failed=failed)
 
-    if isinstance(reply, Exception):
-        return unclear(f"the model call failed ({type(reply).__name__})")
-    parsed = parse_json(response_text(reply))
+    excerpt, shortened = pick_excerpts(page.text, claim)
+    try:
+        reply = ask(model, CLAIM_JUDGE_SYSTEM, CLAIM_JUDGE_USER.format(
+            context=context or "(none)", claim=claim, title=page.title, content=excerpt,
+        ))
+    except Exception as error:
+        if not is_rejected(error):
+            raise
+        return unclear(f"the model refused this page: {error}", failed=True)
+
+    parsed = parse_json(reply)
     if not parsed or parsed.get("verdict") not in MODEL_VERDICTS:
         return unclear("the model's answer could not be read")
 
@@ -148,37 +165,6 @@ def _read_verdict(reply: Any, page: Page, cited: bool, shortened: bool) -> PageV
     if credits and find_quote(page.text, credits) is None:
         credits = ""
     return PageVerdict(page.number, verdict, page.text[span[0]:span[1]], credits, cited=cited)
-
-
-def judge_claims(
-    claims: list[tuple[Statement, list[Page], list[Page]]], llm: Runnable,
-) -> list[list[PageVerdict]]:
-    # ask the model about every (claim, page) pair; each claim has its cited and extra pages
-    jobs, prompts = [], []
-    for index, (statement, cited, extra) in enumerate(claims):
-        for page in cited + extra:
-            excerpt, shortened = pick_excerpts(page.text, statement.text)
-            jobs.append((index, page, any(page is c for c in cited), shortened))
-            prompts.append([
-                SystemMessage(content=CLAIM_JUDGE_SYSTEM),
-                HumanMessage(content=CLAIM_JUDGE_USER.format(
-                    context=statement.context or "(none)",
-                    claim=statement.text,
-                    title=page.title,
-                    content=excerpt,
-                )),
-            ])
-
-    replies = llm.batch(
-        prompts, config={"max_concurrency": MAX_CONCURRENCY}, return_exceptions=True,
-    ) if prompts else []
-    if replies and all(isinstance(r, Exception) for r in replies):
-        raise replies[0]  # a bad key or outage, not a finding about the report
-
-    results: list[list[PageVerdict]] = [[] for _ in claims]
-    for (index, page, cited, shortened), reply in zip(jobs, replies):
-        results[index].append(_read_verdict(reply, page, cited, shortened))
-    return results
 
 
 def _credit_key(credit: str) -> frozenset[str]:
@@ -298,42 +284,25 @@ def claim_status(verdicts: list[PageVerdict]) -> str:
     return "unreadable" if found else "uncited"
 
 
-def check_claims(
-    claims: list[tuple[Statement, list[int], list[int]]],
-    pages: list[Page],
-    llm: Runnable,
-    failures: dict[int, str] | None = None,
-    page_links: list[PageLink] | None = None,
-) -> list[ClaimCheck]:
+def check_claim(
+    claim: str,
+    cites: list[int],
+    verdicts: list[PageVerdict],
+    pages: dict[int, Page],
+    failures: dict[int, str],
+    page_links: list[PageLink],
+) -> ClaimCheck:
     """
-    Check each (statement, cited page numbers, extra page numbers)
+    Combine what each page said into one result for the claim
 
-    Extra pages are ones found by searching rather than cited by the report. They can
-    back up a claim but never decide its status, which is about the report's citations.
+    Pages found by searching rather than cited by the report can back up a claim but
+    never decide its status, which is about the report's citations.
     """
-    failures = failures or {}
-    by_number = {p.number: p for p in pages}
-    if page_links is None:
-        page_links = find_page_links(pages)
-
-    judged = judge_claims([
-        (
-            statement,
-            [by_number[n] for n in cited if n in by_number],
-            [by_number[n] for n in extra if n in by_number and n not in cited],
-        )
-        for statement, cited, extra in claims
-    ], llm)
-
-    checks = []
-    for (statement, cited, _), verdicts in zip(claims, judged):
-        for number in cited:
-            if number not in by_number:
-                note = failures.get(number, "this number isn't in the source list")
-                verdicts.append(PageVerdict(number, "unreadable", note=note))
-        verdicts.sort(key=lambda v: (not v.cited, v.page))
-
-        supporting = [v for v in verdicts if v.verdict in ("supported", "partial")]
-        groups, hints = group_sources(supporting, by_number, page_links)
-        checks.append(ClaimCheck(statement.text, claim_status(verdicts), verdicts, groups, hints))
-    return checks
+    verdicts = verdicts + [
+        PageVerdict(n, "unreadable", note=failures.get(n, "this number isn't in the source list"))
+        for n in cites if n not in pages
+    ]
+    verdicts.sort(key=lambda v: (not v.cited, v.page))
+    supporting = [v for v in verdicts if v.verdict in ("supported", "partial")]
+    groups, hints = group_sources(supporting, pages, page_links)
+    return ClaimCheck(claim, claim_status(verdicts), verdicts, groups, hints)

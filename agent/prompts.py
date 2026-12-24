@@ -54,6 +54,34 @@ PLANNER_USER = """Research query: {query}
 Generate subquestions and a report outline."""
 
 
+GAP_FINDER_SYSTEM = """You review research notes before a report is written and decide whether
+another round of searching is needed.
+
+Given the research query, the questions already searched and the notes found, list what is still
+missing.
+
+Rules:
+- Only list a gap if the report would be noticeably worse without it
+- Write each gap as one specific question that can be typed into a search engine
+- Don't repeat a question already searched. If it found nothing useful, ask it a different way
+- At most 3 questions. Return an empty list if the notes are enough
+
+Return VALID JSON ONLY (no markdown, no commentary). Use exactly these keys:
+{
+  "questions": ["question1", "..."]
+}"""
+
+GAP_FINDER_USER = """Research query: {query}
+
+Questions already searched:
+{searched}
+
+Notes so far:
+{notes}
+
+What is still missing?"""
+
+
 EXTRACTOR_SYSTEM = """You are a research assistant extracting factual information from a source.
 
 Given a source's content, extract:

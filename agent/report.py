@@ -152,13 +152,13 @@ def parse_report(markdown: str) -> tuple[list[Statement], list[ReportSource]]:
     return statements, [sources[n] for n in sorted(sources)]
 
 
+def similarity(a: str, b: str) -> float:
+    # share of the shorter text's words that are also in the other (0 to 1)
+    first, second = (set(re.findall(r"\w+", _clean_text(t).lower())) for t in (a, b))
+    return len(first & second) / max(min(len(first), len(second)), 1)
+
+
 def match_statement(claim: str, statements: list[Statement]) -> Statement | None:
     # the cited sentence a claim was taken from, allowing for small wording changes
-    wanted = set(re.findall(r"\w+", _clean_text(claim).lower()))
-    best, best_share = None, 0.6
-    for statement in statements:
-        words = set(re.findall(r"\w+", statement.text.lower()))
-        share = len(wanted & words) / max(min(len(wanted), len(words)), 1)
-        if share > best_share:
-            best, best_share = statement, share
-    return best
+    best = max(statements, key=lambda s: similarity(claim, s.text), default=None)
+    return best if best and similarity(claim, best.text) > 0.6 else None

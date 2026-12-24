@@ -7,16 +7,7 @@ def test_graph_builds():
     """Graph compiles without error."""
     from agent.graph import build_graph
     
-    graph = build_graph(search_provider="stub", enable_cove=False)
-    assert graph is not None
-
-
-def test_graph_builds_with_cove():
-    """Graph compiles with CoVe enabled."""
-    from agent.graph import build_graph
-    
-    graph = build_graph(search_provider="stub", enable_cove=True)
-    assert graph is not None
+    assert build_graph() is not None
 
 
 def test_run_research_stub():

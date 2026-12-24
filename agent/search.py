@@ -11,6 +11,8 @@ from typing import Protocol, runtime_checkable
 
 from .state import SearchResult
 
+MAX_QUERY_CHARS = 400  # Tavily rejects anything longer
+
 @runtime_checkable
 class SearchProvider(Protocol):
     # protocol for search providers
@@ -31,7 +33,7 @@ class TavilySearch:
         # run a tavily search
         # print(f"Query: {query}")
         response = self.client.search(
-            query=query,
+            query=query[:MAX_QUERY_CHARS],
             max_results=max_results,
             include_raw_content=True,
         )
@@ -55,8 +57,10 @@ class StubSearch:
             for i in range(1, min(max_results + 1, 4))
         ]
     
-def get_search_provider(provider: str = "tavily") -> SearchProvider:
+def get_search_provider(provider: str | SearchProvider = "tavily") -> SearchProvider:
     # pull search provider
+    if not isinstance(provider, str):
+        return provider
     if provider == "stub":
         return StubSearch()
     elif provider == "tavily":

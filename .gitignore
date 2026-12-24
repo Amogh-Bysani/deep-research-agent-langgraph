@@ -205,3 +205,7 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Saved runs (agent/runs.py) and LangGraph Studio's local data
+.research/
+.langgraph_api/

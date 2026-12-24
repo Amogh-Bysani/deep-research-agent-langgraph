@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="research-audit",
         description="Check a markdown report against the pages it cites, and find citations that share a source",
     )
-    parser.add_argument("report", help="Markdown report to check (use - for stdin)")
+    parser.add_argument("report", nargs="?", help="Markdown report to check (use - for stdin)")
     parser.add_argument(
         "--sources-only",
         action="store_true",
@@ -38,63 +38,87 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FILE",
         help="JSON file of saved pages: reused if present, and new pages are added to it",
     )
+    parser.add_argument("--resume", metavar="ID", help="Continue a run that stopped part way")
     parser.add_argument("--output", "-o", help="Write the result here (default: stdout)")
     parser.add_argument("--json", action="store_true", help="Output JSON instead of markdown")
     args = parser.parse_args(argv)
     if args.max_claims < 1:
         parser.error("--max-claims must be at least 1")
+    if bool(args.report) == bool(args.resume):
+        parser.error("give either a report or --resume ID")
 
-    from .audit import check_claims
-    from .fetch import load_pages
+    from .audit import ClaimCheck
+    from .audit_graph import build_audit_graph
+    from .fetch import load_saved_pages, save_pages
     from .llm import make_llm
-    from .origins import find_page_links
+    from .origins import PageLink
     from .render import render_audit
-    from .report import parse_report
+    from .report import ReportSource, parse_report
+    from .runs import RunStopped, run_saved
+    from .settings import AuditSettings
 
     try:
-        text = sys.stdin.read() if args.report == "-" else Path(args.report).read_text(encoding="utf-8")
-        statements, sources = parse_report(text)
-        if not sources:
-            print("No sources with web addresses found in this report.", file=sys.stderr)
-            return 1
+        start = None
+        if args.report:
+            text = sys.stdin.read() if args.report == "-" else Path(args.report).read_text(encoding="utf-8")
+            statements, sources = parse_report(text)
+            if not sources:
+                print("No sources with web addresses found in this report.", file=sys.stderr)
+                return 1
+            chosen = [] if args.sources_only else statements[:args.max_claims]
+            start = {
+                "report": text,
+                "claims": [{"claim": s.text, "cites": s.cites, "context": s.context} for s in chosen],
+                "cited_sources": [asdict(s) for s in sources],
+                "pages": load_saved_pages(args.pages, sources) if args.pages else [],
+            }
 
-        # fail on a missing API key before spending time on downloads
-        try:
-            llm = None if args.sources_only else make_llm(args.verify_model)
-        except Exception as e:
-            print(f"Error: {e}\nTo look for repeated sources without a model, add --sources-only.", file=sys.stderr)
-            return 1
+        if not args.sources_only and not args.resume:
+            # fail on a missing API key before spending time on downloads
+            try:
+                make_llm(args.verify_model)
+            except Exception as e:
+                print(f"Error: {e}\nTo look for repeated sources without a model, add --sources-only.", file=sys.stderr)
+                return 1
 
-        print(f"Reading {len(sources)} sources...", file=sys.stderr)
-        pages, failures = load_pages(sources, cache_path=args.pages)
-        links = find_page_links(pages)
-
-        checks = []
-        if llm:
-            chosen = statements[:args.max_claims]
-            print(f"Checking {len(chosen)} statements...", file=sys.stderr)
-            checks = check_claims([(s, s.cites, []) for s in chosen], pages, llm, failures, links)
-    except Exception as e:
+        result = run_saved(
+            build_audit_graph, "research-audit", AuditSettings(args.verify_model), start, args.resume,
+        )
+        if args.pages:
+            save_pages(args.pages, result["pages"])
+    except RunStopped as e:
+        print(f"\nError: {e}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
+    statements, _ = parse_report(result["report"])
+    failures = {f["number"]: f["reason"] for f in result["failures"]}
     if args.json:
-        result = json.dumps({
+        output = json.dumps({
             "statements": len(statements),
-            "sources": [asdict(s) for s in sources],
+            "sources": result["cited_sources"],
             "unreadable": failures,
-            "page_links": [asdict(link) for link in links],
-            "claims": [asdict(c) for c in checks],
+            "page_links": result["page_links"],
+            "claims": result["checks"],
         }, indent=2, ensure_ascii=False) + "\n"
     else:
-        name = "report" if args.report == "-" else Path(args.report).name
-        result = render_audit(name, checks, sources, links, failures, len(statements), judged=bool(llm))
+        output = render_audit(
+            Path(args.report).name if args.report and args.report != "-" else "report",
+            [ClaimCheck.from_dict(c) for c in result["checks"]],
+            [ReportSource(**s) for s in result["cited_sources"]],
+            [PageLink.from_dict(link) for link in result["page_links"]],
+            failures,
+            len(statements),
+            judged=bool(result["claims"]),
+        )
 
     if args.output:
-        Path(args.output).write_text(result, encoding="utf-8")
+        Path(args.output).write_text(output, encoding="utf-8")
         print(f"Saved to {args.output}", file=sys.stderr)
     else:
-        print(result, end="")
+        print(output, end="")
     return 0
 
 

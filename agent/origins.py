@@ -79,6 +79,11 @@ class PageLink:
     why_original: str = ""
     passages: list[Passage] = field(default_factory=list)
 
+    @classmethod
+    def from_dict(cls, data: dict) -> "PageLink":
+        # graph state holds plain dicts
+        return cls(**{**data, "passages": [Passage(**p) for p in data["passages"]]})
+
     @property
     def is_strong(self) -> bool:
         return self.kind not in WEAK_KINDS

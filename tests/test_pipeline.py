@@ -40,6 +40,18 @@ def test_reprints_do_not_use_up_source_slots():
     assert [s["domain"] for s in sources] == ["a.example", "c.example"]
 
 
+def test_every_question_gets_a_source_before_any_gets_two():
+    found = [
+        {"query": q, "results": [result(f"https://{q}{i}.example/", f"Words about {q} number {i}.") for i in range(5)]}
+        for q in "abc"
+    ]
+    first = select_sources(found, max_sources=4)
+    assert [s["domain"] for s in first] == ["a0.example", "b0.example", "c0.example", "a1.example"]
+    # sources already chosen keep their place, and so their citation numbers
+    more = select_sources(found[2:], max_sources=5, chosen=first)
+    assert more[:4] == first and more[4]["domain"] == "c1.example"
+
+
 def test_page_text_drops_menus():
     raw = "[Home](/) [News](/n)\nSports\nWeather\n" + STORY + "\nMore stories\n"
     assert page_text({"raw_content": raw, "content": "short"}) == STORY
@@ -62,7 +74,7 @@ def test_writer_is_told_which_sources_repeat():
 
     run_research("ferry", search_provider=Search(
         result("https://port.example/notice", STORY), result("https://news.example/ferry", article),
-    ), enable_cove=False, draft_llm=RunnableLambda(record))
+    ), enable_cove=False, draft_model=RunnableLambda(record))
     writer_prompt = seen[-1][1].content
     assert "[2] repeats [1] word for word" in writer_prompt
     assert "Caveat: Stub data" in writer_prompt
@@ -74,7 +86,7 @@ def test_unreadable_claim_list_still_gets_checked():
             return AIMessage(content="Sorry, I can't do that.")
         return fake_reply(messages)
 
-    state = run_research("topic", search_provider="stub", verify_llm=RunnableLambda(reply))
+    state = run_research("topic", search_provider="stub", verify_model=RunnableLambda(reply))
     assert len(state["verification_results"]) == 2
     assert "## Verification Checklist" in state["report"]
 
@@ -98,8 +110,8 @@ def test_made_up_citation_is_not_checked_against_a_search_result():
         return fake_reply(messages)
 
     state = run_research(
-        "ferry", search_provider=Growing(), draft_llm=RunnableLambda(write), verify_llm=RunnableLambda(verify),
+        "ferry", search_provider=Growing(), draft_model=RunnableLambda(write), verify_model=RunnableLambda(verify),
     )
     claim = state["verification_results"][0]
     assert claim["status"] == "unreadable"
-    assert {e["page"]: e["cited"] for e in claim["evidence"]} == {2: True, 3: False}
+    assert {v["page"]: v["cited"] for v in claim["verdicts"]} == {2: True, 1001: False}

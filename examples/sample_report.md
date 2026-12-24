@@ -3,7 +3,7 @@
 **Generated with CoVe verification enabled**
 
 > Made by version 0.1, whose verification step only compared words. Its "Confirmed" results
-> below don't show that the sources support the claims. Version 0.2 replaced that step.
+> below don't show that the sources support the claims. That step has since been replaced.
 
 ---
 

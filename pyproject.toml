@@ -5,11 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "deep-research-agent-langgraph"
 version = "0.2.0"
-description = "LangGraph-based deep research agent that produces web-grounded reports with optional CoVe-style verification."
+description = "LangGraph deep research agent that checks its own citations, with a citation-check subgraph you can add to other LangGraph apps."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "langgraph>=0.2.0",
+  "langgraph>=1.0.0",
+  "langgraph-checkpoint-sqlite>=3.0.0",
   "langchain-core>=0.3.0",
   "langchain-openai>=0.2.0",
   "tavily-python>=0.5.0",
@@ -21,6 +22,9 @@ dependencies = [
 [project.optional-dependencies]
 ui = [
   "streamlit>=1.35.0",
+]
+studio = [
+  "langgraph-cli[inmem]>=0.4.0",
 ]
 dev = [
   "pytest>=8.0.0",

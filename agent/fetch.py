@@ -9,8 +9,6 @@ import ipaddress
 import json
 import os
 import socket
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -124,9 +122,17 @@ def read_html(html: bytes | str, url: str) -> dict:
     }
 
 
-def fetch_page(source: ReportSource, client: httpx.Client) -> Page:
+def new_client() -> httpx.Client:
+    return httpx.Client(
+        timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}, follow_redirects=False,
+    )
+
+
+def fetch_page(source: ReportSource) -> Page:
+    # download and read one source; raises PageError if it can't be read
     try:
-        final_url, body, kind, encoding = _download(source.url, client)
+        with new_client() as client:
+            final_url, body, kind, encoding = _download(source.url, client)
     except (httpx.HTTPError, httpx.InvalidURL) as error:
         raise PageError(f"could not connect ({type(error).__name__})") from error
 
@@ -148,60 +154,23 @@ def fetch_page(source: ReportSource, client: httpx.Client) -> Page:
     return Page(number=source.number, url=source.url, **details)
 
 
-def load_pages(
-    sources: list[ReportSource],
-    cache_path: str | None = None,
-    client: httpx.Client | None = None,
-) -> tuple[list[Page], dict[int, str]]:
-    """
-    Read every source; returns the pages plus {number: reason} for the unreadable ones
+def load_saved_pages(path: str, sources: list[ReportSource]) -> list[dict]:
+    # pages from an earlier run, so an audit can be repeated against exactly the same text
+    if not Path(path).exists():
+        return []
+    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [
+        {**saved[key], "number": source.number, "url": source.url}
+        for source in sources if (key := normalize_url(source.url)) in saved
+    ]
 
-    With cache_path, pages saved there are reused and new ones are added to it, so an
-    audit can be repeated later against exactly the same text.
-    """
-    cache: dict[str, dict] = {}
-    if cache_path and Path(cache_path).exists():
-        cache = json.loads(Path(cache_path).read_text(encoding="utf-8"))
 
-    pages: list[Page] = []
-    failures: dict[int, str] = {}
-    missing = []
-    for source in sources:
-        if saved := cache.get(normalize_url(source.url)):
-            pages.append(Page(**{**saved, "number": source.number, "url": source.url}))
-        else:
-            missing.append(source)
-
-    if missing:
-        own_client = client or httpx.Client(
-            timeout=TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}, follow_redirects=False,
-        )
-
-        def attempt(source: ReportSource) -> Page | str:
-            try:
-                return fetch_page(source, own_client)
-            except PageError as error:
-                return str(error)
-
-        try:
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                results = list(pool.map(attempt, missing))
-        finally:
-            if client is None:
-                own_client.close()
-
-        for source, result in zip(missing, results):
-            if isinstance(result, Page):
-                pages.append(result)
-                saved = asdict(result)
-                del saved["number"]
-                cache[normalize_url(source.url)] = saved
-            else:
-                failures[source.number] = result
-
-        if cache_path and len(failures) < len(missing):
-            Path(cache_path).write_text(
-                json.dumps(cache, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
-
-    return sorted(pages, key=lambda p: p.number), failures
+def save_pages(path: str, pages: list[dict]) -> None:
+    # add pages to the file, leaving it alone if there's nothing new
+    file = Path(path)
+    saved = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+    new = {
+        normalize_url(page["url"]): {k: v for k, v in page.items() if k != "number"} for page in pages
+    }
+    if new.keys() - saved.keys():
+        file.write_text(json.dumps({**new, **saved}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -121,7 +121,7 @@ def test_report_style_reaches_the_writer():
         search_provider="stub",
         enable_cove=False,
         report_style="executive",
-        draft_llm=RunnableLambda(record),
+        draft_model=RunnableLambda(record),
     )
 
     assert any(REPORT_STYLE_HEADERS["executive"] in p for p in prompts_seen)
