@@ -6,6 +6,7 @@ Tavily with stub fallback
 """
 
 import os
+import re
 from typing import Protocol, runtime_checkable
 
 from .state import SearchResult
@@ -32,7 +33,7 @@ class TavilySearch:
         response = self.client.search(
             query=query,
             max_results=max_results,
-            include_raw_content=False,
+            include_raw_content=True,
         )
         # print(f"Response: {response}")
         return response.get("results") or []
@@ -71,8 +72,26 @@ def run_search(query: str, provider: SearchProvider, max_results: int = 5) -> Se
 def extract_domain(url: str) -> str:
     # extract domain from URL
     from urllib.parse import urlparse
-    parsed = urlparse(url)
-    domain = parsed.netloc
+    try:
+        domain = urlparse(url).netloc
+    except ValueError:
+        return ""
     if domain.startswith("www."):
         domain = domain[4:]
     return domain
+
+def page_text(result: dict) -> str:
+    """
+    the article text of a search result
+
+    raw_content is the whole page, menus and all. Two articles on one site share those
+    menus, which would make them look like copies, so only keep lines that read as prose
+    """
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", result.get("raw_content") or "")
+    lines = [line.strip() for line in text.splitlines()]
+    prose = "\n".join(
+        line for line in lines
+        if len(line.split()) >= 8 or (len(line.split()) >= 4 and line.endswith((".", "!", "?", '"', "”")))
+    )
+    snippet = result.get("content") or ""
+    return prose if len(prose) > len(snippet) else snippet

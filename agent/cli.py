@@ -55,7 +55,7 @@ def main():
     parser.add_argument(
         "--cove",
         action="store_true",
-        help="Enable CoVe verification layer (adds ~5 extra searches)",
+        help="Check key claims against their cited pages (adds ~5 extra searches)",
     )
     parser.add_argument(
         "--output", "-o",
@@ -63,7 +63,8 @@ def main():
         help="Output file path (default: stdout)",
     )
     parser.add_argument(
-        "--report-style",
+        "--style", "--report-style",
+        dest="report_style",
         choices=["default", "executive", "academic", "bullet"],
         default="default",
         help="Report style/format (default, executive, academic, or bullet)",
@@ -116,8 +117,8 @@ def main():
         print(f"Sources used: {len(result.get('sources', []))}")
         print(f"Searches run: {len(result.get('search_results', []))}")
         if result.get("verification_results"):
-            confirmed = sum(1 for c in result["verification_results"] if c["status"] == "confirmed")
-            print(f"Claims verified: {confirmed}/{len(result['verification_results'])}")
+            supported = sum(1 for c in result["verification_results"] if c["status"] == "supported")
+            print(f"Claims supported by their sources: {supported}/{len(result['verification_results'])}")
         
     except Exception as e:
         print(f"\nError: {e}", file=sys.stderr)

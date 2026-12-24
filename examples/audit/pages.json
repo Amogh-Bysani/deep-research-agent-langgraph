@@ -1,0 +1,36 @@
+{
+  "library.riverton.example/notices/eastgate-boiler": {
+    "url": "https://library.riverton.example/notices/eastgate-boiler",
+    "title": "Eastgate branch closing for boiler work | Riverton Public Library",
+    "text": "The Riverton Public Library will close its Eastgate branch from Monday, March 9 through Friday, March 20 to replace the building's boiler. All eleven other branches will keep their normal hours. Items on hold at Eastgate will be moved to the Mill Street branch and can be collected there from March 10. The replacement will cost $412,500 and is paid for by the city's capital repair fund. Book drops at Eastgate will be locked during the work.",
+    "published": "2026-02-10",
+    "canonical": null,
+    "links": []
+  },
+  "eastgate-courier.example/library-boiler": {
+    "url": "https://eastgate-courier.example/library-boiler",
+    "title": "Eastgate library to close for two weeks",
+    "text": "Eastgate residents will need to go a little further for their books next month. \"The Riverton Public Library will close its Eastgate branch from Monday, March 9 through Friday, March 20 to replace the building's boiler,\" the library said in a notice on Tuesday. Regular visitor Dana Whitlock said she would miss the reading room. \"It is the only quiet place on this side of the river,\" she said. The nearest open branch is on Mill Street, about two miles away.",
+    "published": "2026-02-11",
+    "canonical": null,
+    "links": [
+      "https://library.riverton.example/notices/eastgate-boiler"
+    ]
+  },
+  "quickanswers.example/riverton-library-closing": {
+    "url": "https://quickanswers.example/riverton-library-closing",
+    "title": "Is the Riverton library closing?",
+    "text": "Quick summary: one Riverton library location is shutting temporarily while its heating system is swapped out. According to the Riverton Public Library, the Eastgate location is unavailable for two weeks in March, and holds are being sent to Mill Street. Other locations are not affected. The project budget is $412,500.",
+    "published": null,
+    "canonical": null,
+    "links": []
+  },
+  "council.riverton.example/minutes/capital-2026-01-14": {
+    "url": "https://council.riverton.example/minutes/capital-2026-01-14",
+    "title": "Capital projects committee minutes",
+    "text": "Minutes of the Riverton capital projects committee, January 14. Members reviewed three quotes for heating work at the Eastgate library and approved the lowest, from Harlan Mechanical, by five votes to one. Councillor Ortiz voted against, saying the building should be considered for full renovation instead. Staff told the committee that the existing boiler dates from 1978 and failed inspection in November.",
+    "published": "2026-01-14",
+    "canonical": null,
+    "links": []
+  }
+}

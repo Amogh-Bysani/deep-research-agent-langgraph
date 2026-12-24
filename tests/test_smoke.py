@@ -2,8 +2,6 @@
 Smoke tests - does the graph run without crashing?
 """
 
-import pytest
-
 
 def test_graph_builds():
     """Graph compiles without error."""

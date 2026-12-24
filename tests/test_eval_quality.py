@@ -1,11 +1,10 @@
 """
-Quality evaluation tests - does the output meet minimum standards?
+Structure tests - does the output keep its required shape?
+
+These use scripted models (see conftest.py), so they check the pipeline, not writing quality.
 """
 
-import pytest
 import re
-from dotenv import load_dotenv
-load_dotenv()
 
 def test_report_has_required_sections():
     """Report contains expected structure."""
@@ -74,6 +73,7 @@ def test_cove_produces_verification_results():
 
 def test_verification_claims_have_status():
     """Each verified claim has a status."""
+    from agent.render import STATUS_LABELS
     from agent.graph import run_research
     
     result = run_research(
@@ -83,7 +83,7 @@ def test_verification_claims_have_status():
     )
     
     for claim in result.get("verification_results", []):
-        assert claim.get("status") in ["confirmed", "mixed", "insufficient", "pending"]
+        assert claim.get("status") in STATUS_LABELS
 
 
 def test_sources_have_required_fields():
@@ -102,24 +102,26 @@ def test_sources_have_required_fields():
         assert "domain" in source
 
 
-def test_executive_style_is_concise():
-    """Executive style produces shorter output."""
+def test_report_style_reaches_the_writer():
+    """The chosen style's instructions are in the writer prompt."""
+    from langchain_core.runnables import RunnableLambda
+
     from agent.graph import run_research
-    
-    default_result = run_research(
-        query="What is AI?",
-        search_provider="stub",
-        enable_cove=False,
-        report_style="default",
-    )
-    
-    executive_result = run_research(
+    from agent.prompts import REPORT_STYLE_HEADERS
+    from tests.conftest import fake_reply
+
+    prompts_seen = []
+
+    def record(messages):
+        prompts_seen.append(messages[0].content)
+        return fake_reply(messages)
+
+    run_research(
         query="What is AI?",
         search_provider="stub",
         enable_cove=False,
         report_style="executive",
+        draft_llm=RunnableLambda(record),
     )
-    
-    # Executive should generally be shorter (not a strict test, just a sanity check)
-    # This might fail sometimes due to LLM variability, so we just check it runs
-    assert executive_result["report"] is not None
+
+    assert any(REPORT_STYLE_HEADERS["executive"] in p for p in prompts_seen)

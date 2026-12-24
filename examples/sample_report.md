@@ -2,6 +2,9 @@
 
 **Generated with CoVe verification enabled**
 
+> Made by version 0.1, whose verification step only compared words. Its "Confirmed" results
+> below don't show that the sources support the claims. Version 0.2 replaced that step.
+
 ---
 
 **Title**: Understanding Quantum Computing: Concepts, Comparisons, and Implications

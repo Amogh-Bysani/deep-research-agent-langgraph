@@ -4,20 +4,24 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deep-research-agent-langgraph"
-version = "0.1.0"
+version = "0.2.0"
 description = "LangGraph-based deep research agent that produces web-grounded reports with optional CoVe-style verification."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "langgraph>=0.2.0",
-  "langchain>=0.3.0",
-  "langchain-community>=0.3.0",
-  "openai>=1.0.0",
+  "langchain-core>=0.3.0",
+  "langchain-openai>=0.2.0",
   "tavily-python>=0.5.0",
   "python-dotenv>=1.0.0",
+  "httpx>=0.27.0",
+  "trafilatura>=2.0.0",
 ]
 
 [project.optional-dependencies]
+ui = [
+  "streamlit>=1.35.0",
+]
 dev = [
   "pytest>=8.0.0",
   "ruff>=0.6.0",
@@ -25,6 +29,7 @@ dev = [
 
 [project.scripts]
 research = "agent.cli:main"
+research-audit = "agent.audit_cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["agent"]

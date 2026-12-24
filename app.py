@@ -233,7 +233,7 @@ if st.session_state.result:
         st.metric("Sources Used", len(sources))
     with col3:
         if result.get("verification_results"):
-            confirmed = sum(1 for c in result["verification_results"] if c.get("status") == "confirmed")
-            st.metric("Claims Verified", f"{confirmed}/{len(result['verification_results'])}")
+            supported = sum(1 for c in result["verification_results"] if c.get("status") == "supported")
+            st.metric("Claims Supported", f"{supported}/{len(result['verification_results'])}")
         else:
             st.metric("CoVe", "Disabled")

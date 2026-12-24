@@ -1,7 +1,8 @@
 # source selection / note extraction
 
 from .state import Source, Note, SearchResult
-from .search import extract_domain
+from .origins import is_copy
+from .search import extract_domain, page_text
 
 def select_sources(
     search_results: list[SearchResult],
@@ -11,6 +12,7 @@ def select_sources(
     """
     selects / deduplicates sources from search results
     ensures domain diversity / cap total sources
+    skips reprints of a page already chosen, so they don't use up a slot
     """
 
     seen_urls: set[str] = set()
@@ -20,8 +22,7 @@ def select_sources(
     # flatten results
     all_results: list[tuple[str, dict]] = []
     for sr in search_results:
-        sr.get("results") or []
-        for result in sr["results"]:
+        for result in sr.get("results") or []:
             all_results.append((sr["query"], result))
     
     # First pass: ensure domain diversity
@@ -38,13 +39,19 @@ def select_sources(
         if (domain_count >= 2 and len(seen_domains) < min_unique_domains):
             continue
         seen_urls.add(url)
+
+        content = page_text(result)
+        if any(is_copy(content, s["content"]) for s in sources):
+            continue
         seen_domains[domain] = domain_count + 1
 
         sources.append(Source(
             url=url,
-            title=result.get("title", "Unititled"),
+            title=result.get("title") or "Untitled",
             domain=domain,
-            snippet=result.get("content", "")[:500],
+            snippet=(result.get("content") or "")[:500],
+            content=content,
+            published=result.get("published_date"),
         ))
 
         if len(sources) == max_sources:
@@ -62,12 +69,13 @@ def format_notes_for_report(notes: list[Note], sources: list[Source]) -> str:
         idx = url_to_idx.get(note["source_url"], "?")
         bullets = "\n".join(f"  - {b}" for b in note["bullets"])
         quote_line = f'  Quote: "{note["quote"]}"' if note["quote"] else ""
+        caveat_lines = "".join(f"\n  Caveat: {c}" for c in note["caveats"])
 
         formatted_parts.append(
             f"[{idx}] {note['source_url']}\n"
             f"  Relevance: {note['relevance']}\n"
             f"{bullets}\n"
-            f"{quote_line}"
+            f"{quote_line}{caveat_lines}"
         )
 
     return "\n\n".join(formatted_parts)
