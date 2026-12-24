@@ -24,6 +24,7 @@ MODEL_VERDICTS = {"supported", "partial", "contradicted", "not_found"}
 
 EXCERPT_WORDS = 900  # how much of a page the model reads per claim
 CHUNK_WORDS = 120
+MIN_QUOTE_RUN = 6  # shortest piece of a joined-up quote that counts as being on the page
 
 TOKEN = re.compile(r"\w+")
 STOPWORDS = set(
@@ -112,25 +113,34 @@ def pick_excerpts(text: str, claim: str, max_words: int = EXCERPT_WORDS) -> tupl
     return "".join(parts), True
 
 
-def find_quote(text: str, quote: str) -> tuple[int, int] | None:
-    # where a quote sits in a page, ignoring case, spacing and punctuation
+def _quote_pieces(text: str, quote: str) -> list[tuple[int, int]]:
+    # where each piece of a quote sits in a page, in page order; empty if any word isn't there
     words = [(m.group().lower(), m.start(), m.end()) for m in TOKEN.finditer(text)]
     tokens = [w[0] for w in words]
-    start = end = None
-    position = 0
+    pieces, position = [], 0
     for part in re.split(r"\.{3}|…|\[|\]", quote):
         wanted = _tokens(part)
-        if not wanted:
-            continue
-        for i in range(position, len(tokens) - len(wanted) + 1):
-            if tokens[i:i + len(wanted)] == wanted:
-                start = words[i][1] if start is None else start
-                position = i + len(wanted)
-                end = words[position - 1][2]
-                break
-        else:
-            return None
-    return None if start is None else (start, end)
+        whole = len(wanted)
+        while wanted:
+            # models also join passages without marking the gap, so take the longest run that matches
+            size, at = 0, 0
+            for i in range(position, len(tokens)):
+                n = 0
+                while n < len(wanted) and i + n < len(tokens) and tokens[i + n] == wanted[n]:
+                    n += 1
+                if n > size:
+                    size, at = n, i
+            if size < min(whole, MIN_QUOTE_RUN):
+                return []
+            pieces.append((words[at][1], words[at + size - 1][2]))
+            position, wanted = at + size, wanted[size:]
+    return pieces
+
+
+def find_quote(text: str, quote: str) -> tuple[int, int] | None:
+    # where a quote sits in a page, ignoring case, spacing and punctuation
+    pieces = _quote_pieces(text, quote)
+    return (pieces[0][0], pieces[-1][1]) if pieces else None
 
 
 def judge_page(claim: str, context: str, page: Page, cited: bool, model: str | Runnable) -> PageVerdict:
@@ -157,14 +167,15 @@ def judge_page(claim: str, context: str, page: Page, cited: bool, model: str | R
         note = "only the most relevant parts of this long page were read" if shortened else ""
         return PageVerdict(page.number, "not_found", note=note, cited=cited)
 
-    span = find_quote(page.text, str(parsed.get("quote") or ""))
-    if span is None:
+    pieces = _quote_pieces(page.text, str(parsed.get("quote") or ""))
+    if not pieces:
         return unclear("the model gave a quote that isn't on the page")
 
     credits = str(parsed.get("credited_to") or "").strip()
     if credits and find_quote(page.text, credits) is None:
         credits = ""
-    return PageVerdict(page.number, verdict, page.text[span[0]:span[1]], credits, cited=cited)
+    quote = " ... ".join(page.text[start:end] for start, end in pieces)
+    return PageVerdict(page.number, verdict, quote, credits, cited=cited)
 
 
 def _credit_key(credit: str) -> frozenset[str]:

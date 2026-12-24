@@ -31,8 +31,8 @@ from .prompts import (
     PLANNER_SYSTEM, PLANNER_USER,
     REPORT_STYLE_HEADERS, WRITER_SYSTEM, WRITER_USER,
 )
-from .render import describe_sources, render_checklist
-from .report import match_statement, parse_report, similarity
+from .render import describe_sources, render_checklist, render_source_list
+from .report import ReportSource, drop_source_list, match_statement, parse_report, similarity
 from .search import get_search_provider, page_text, run_search
 from .settings import ResearchSettings
 from .state import Claim, Note, ResearchInput, ResearchState
@@ -229,6 +229,7 @@ def draft_report(state: ResearchState, runtime: Runtime[ResearchSettings]) -> di
         sources=formatted_sources_list(sources),
         repeats="\n".join(f"- {r}" for r in repeats) or "None found",
     ))
+    report = drop_source_list(report)  # finish_report adds the real one
     return {"report": report, "report_draft": report, "repeated_sources": repeats, "status": "drafting"}
 
 
@@ -365,11 +366,11 @@ def revise_report(state: ResearchState, runtime: Runtime[ResearchSettings]) -> d
         }
         for result in state["verification_results"]
     ]
-    revised = strip_fences(ask(_settings(runtime).draft_model, COVE_REVISER_SYSTEM, COVE_REVISER_USER.format(
+    revised = drop_source_list(strip_fences(ask(_settings(runtime).draft_model, COVE_REVISER_SYSTEM, COVE_REVISER_USER.format(
         query=state["query"],
         draft=state["report"],
         verification_results=json.dumps(results, indent=2),
-    )))
+    ))))
     if not parse_report(revised)[0] and parse_report(state["report"])[0]:
         revised = state["report"]  # the reply lost every citation, so it isn't a usable report
     return {
@@ -386,9 +387,21 @@ def _check(result: dict) -> dict:
 
 def finish_report(state: ResearchState) -> dict[str, Any]:
     report = state["report"]
-    results = [ClaimCheck.from_dict(_check(r)) for r in state.get("verification_results") or []]
+    results = state.get("verification_results") or []
+    sections = [report.rstrip()]
+    if state["sources"]:
+        # written here because models drop links and rename pages when they write it
+        sections.append(render_source_list([
+            ReportSource(i, s["title"], s["url"]) for i, s in enumerate(state["sources"], 1)
+        ]))
     if results or state["corrections"]:
-        report = f"{report.rstrip()}\n\n{render_checklist(results, state['corrections'])}\n"
+        sentences = [s.text for s in parse_report(report)[0]]
+        checked = {r["sentence"] for r in results}
+        sections.append(render_checklist(
+            [ClaimCheck.from_dict(_check(r)) for r in results], state["corrections"],
+            cited=len(sentences), checked=sum(s in checked for s in sentences),
+        ))
+    report = "\n\n".join(sections) + "\n"
     return {
         "report": report,
         "status": "complete",

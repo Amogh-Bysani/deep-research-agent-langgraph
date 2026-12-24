@@ -11,7 +11,7 @@ from dataclasses import dataclass
 @dataclass
 class AuditSettings:
     # models can be names, or LangChain model objects when called from Python
-    verify_model: str = "gpt-4o-mini"
+    verify_model: str = "gpt-5.4-mini"
 
 
 @dataclass

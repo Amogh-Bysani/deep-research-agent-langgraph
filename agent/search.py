@@ -77,7 +77,7 @@ def extract_domain(url: str) -> str:
     # extract domain from URL
     from urllib.parse import urlparse
     try:
-        domain = urlparse(url).netloc
+        domain = urlparse(url).netloc.rpartition("@")[2]  # some results carry a login part
     except ValueError:
         return ""
     if domain.startswith("www."):

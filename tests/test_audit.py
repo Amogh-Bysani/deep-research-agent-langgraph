@@ -111,6 +111,24 @@ def test_find_quote_ignores_punctuation_and_allows_gaps():
     assert find_quote(text, "") is None
 
 
+def test_quote_joined_from_two_passages_shows_the_gap():
+    page = Page(1, "https://a.example", "Outage", (
+        "The outage came from a gap in how updates were tested. Nobody was hurt. "
+        "Reading the missing field pushed the driver past valid memory."
+    ))
+    joined = "The outage came from a gap in how updates were tested. Reading the missing field pushed the driver"
+    result = check([page], judge(answer("supported", joined)))
+    assert result.verdicts[0].quote == (
+        "The outage came from a gap in how updates were tested ... Reading the missing field pushed the driver"
+    )
+
+
+def test_quote_with_a_changed_ending_is_rejected():
+    text = "Phone bans in schools do not improve grades, the study found. Sleep did improve over the summer."
+    assert find_quote(text, "Phone bans in schools do improve grades") is None
+    assert find_quote(text, "Phone bans in schools do not improve sleep") is None
+
+
 def test_long_pages_keep_the_relevant_part():
     filler = "Nothing of interest happened on this ordinary day in town. " * 400
     text = filler + "The turbine output reached 412 megawatts in testing. " + filler

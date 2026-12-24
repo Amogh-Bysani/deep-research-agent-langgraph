@@ -53,8 +53,8 @@ def main():
     )
     parser.add_argument(
         "--verify-model",
-        default="gpt-4o-mini",
-        help="Model for verification (default: gpt-4o-mini)",
+        default="gpt-5.4-mini",
+        help="Model for verification (default: gpt-5.4-mini)",
     )
     parser.add_argument(
         "--search-provider",

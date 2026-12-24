@@ -117,7 +117,7 @@ research "Your query here" \
 | `--max-sources N` | Maximum sources to include |
 | `--style {default, executive, academic, bullet}` | Report format style |
 | `--model NAME` | Model that plans and writes (default `gpt-4o`) |
-| `--verify-model NAME` | Model that checks claims (default `gpt-4o-mini`) |
+| `--verify-model NAME` | Model that checks claims (default `gpt-5.4-mini`) |
 | `--review-plan` | Edit the planned searches before they run |
 | `--cove` | Check key claims against the pages they cite, and correct the report |
 | `--max-revisions N` | With `--cove`, how many times the report can be corrected (default 1) |
@@ -196,7 +196,7 @@ research-audit examples/audit/report.md --pages examples/audit/pages.json --sour
 | `--sources-only` | Skip claim checks; no model or API key |
 | `--pages FILE` | Save fetched pages to a JSON file and reuse them, so an audit can be repeated |
 | `--max-claims N` | Most statements to check (default 40) |
-| `--verify-model NAME` | Model that reads each page (default `gpt-4o-mini`) |
+| `--verify-model NAME` | Model that reads each page (default `gpt-5.4-mini`) |
 | `--resume ID` | Continue an audit that stopped part way |
 | `--json` | Output JSON |
 | `--output FILE` | Write the result to a file |
@@ -210,7 +210,7 @@ A full audit makes one model call for each statement and page it cites.
 - PDFs, and pages that need a login or JavaScript, are listed as unreadable.
 - Languages written without spaces between words, such as Chinese and Japanese, aren't supported.
 
-Accuracy of the text matching is measured in [evals/README.md](evals/README.md). The claim checks have been tested only with scripted model replies so far.
+[evals/README.md](evals/README.md) has accuracy numbers for the text matching and the claim checks. The claim numbers come from a small set of labels that still needs checking by a person.
 
 ## Streamlit UI
 
@@ -286,7 +286,8 @@ examples/          # Sample outputs
 ## Limitations
 
 - No explicit source authority scoring yet
-- Citations are writer-managed (not programmatic)
-- Claim checking hasn't been scored against human judgments yet
+- The model decides which source each sentence cites. The source list itself is written by code
+- `--cove` checks up to 5 claims per round, not every sentence. The checklist says how many were checked
+- Claim checking has only been scored on a small set of labels, and no person has reviewed them
 
 These are discussed in more detail in [DESIGN.md](DESIGN.md).

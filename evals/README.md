@@ -34,4 +34,29 @@ python evals/origins_eval.py path/to/reuters --show 20   # read flagged pairs yo
 
 ## Checking claims
 
-Not measured yet. It needs a set of claims and pages labelled by people, and a model API key.
+`claims_eval.py` compares the checker with labels in `claims.json`: each claim is supported, partial, contradicted or not found on its page. The prompt was adjusted on 28 claims from 4 pages. These results are from 32 other claims on 4 other pages, each judged 3 times.
+
+| Prompt | Model | Same as the label | Bad claims passed as supported | Good claims not marked supported |
+|---|---|---|---|---|
+| First version | `gpt-4o-mini` | 73% | 9 of 60 | 8 of 36 |
+| First version | `gpt-5.4-mini` | 71% | 11 of 60 | 6 of 36 |
+| Current | `gpt-4o-mini` | 75% | 2 of 60 | 10 of 36 |
+| Current | `gpt-4o` | 86% | 3 of 60 | 9 of 36 |
+| Current | `gpt-5.4-mini` (default) | 92% | 0 of 60 | 3 of 36 |
+
+The first version asked for a verdict and then a quote. The current one asks for the quote and a comparison first, and the verdict last. Results move a little between runs: a second run of the default got 94%.
+
+### What this doesn't show
+
+- An AI assistant wrote the claims and labels, and nobody has reviewed them yet. Some calls between "partial" and "contradicted" are open to argument.
+- The set is small, and the claims were written to be tricky. Real reports have a different mix.
+- All pages are short web articles in English.
+
+### Run it
+
+`claims.json` has only the claims, labels and page addresses. The script downloads the pages the first time and keeps them in the file you name. Pages can change, which can make a label wrong.
+
+```bash
+python evals/claims_eval.py --pages pages.json
+python evals/claims_eval.py --pages pages.json --model gpt-4o --show   # print each disagreement
+```

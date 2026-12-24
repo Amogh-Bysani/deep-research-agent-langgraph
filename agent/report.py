@@ -152,6 +152,19 @@ def parse_report(markdown: str) -> tuple[list[Statement], list[ReportSource]]:
     return statements, [sources[n] for n in sorted(sources)]
 
 
+def drop_source_list(markdown: str) -> str:
+    # the report without its source list, whatever style the list was written in
+    kept, in_sources = [], False
+    for line in markdown.splitlines():
+        if SOURCES_HEADING.match(line):
+            in_sources = True
+        elif in_sources and OTHER_HEADING.match(line):
+            in_sources = False
+        if not in_sources:
+            kept.append(line)
+    return "\n".join(kept).rstrip()
+
+
 def similarity(a: str, b: str) -> float:
     # share of the shorter text's words that are also in the other (0 to 1)
     first, second = (set(re.findall(r"\w+", _clean_text(t).lower())) for t in (a, b))

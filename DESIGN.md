@@ -78,6 +78,8 @@ Now there are two separate checks:
 
 Choices worth knowing about:
 
+- **The model quotes and compares before it gives a verdict.** Asked for the verdict first, it picked one and then looked for a quote to match. Changing the order, and moving to a newer small model, took it from 73% to 92% on my test claims (see [evals](evals/README.md)).
+- **Code writes the source list.** In live runs the writer sometimes dropped the links, and once it renamed an outage tracker's page "CrowdStrike, July 2024 Outage Report".
 - **Grouping is per claim.** An article can quote a notice for one fact and do its own reporting for another, so a shared passage only merges two pages when the claim rests on that passage.
 - **Weak signs never merge pages.** A link, or matching figures, is shown as something to check.
 - **It never says "independent".** Finding nothing shared doesn't prove it, and people tend to trust a label like that.
@@ -123,10 +125,10 @@ LangSmith tracing made debugging failures easier / tracking what was happening
 ## Known Shortcomings & Future Direction
 
 One thing I know that I currently haven't handled yet is a specific source quality scoring; I haven't adjusted for domain authority
-Citations are writer-managed as opposed to programmatic citations
+The writer still decides which source each sentence cites, though the source list itself is now programmatic
 Report quality evaluations are mostly structural, eventually I'd want to build some analytical parameters to judge output on metrics
 The gap check trusts the model to say when notes are enough. I haven't measured how often the second round improves a report
-Reworded copies that credit no one aren't detected, and claim checks haven't been scored against human judgments
+Reworded copies that credit no one aren't detected, and the labels used to score claim checks haven't been reviewed by a person
 Extraction occasionally fails JSON parsing and falls to raw text. Made tighter, more strict prompts to fix that, and haven't experienced it, but possibly something to consider tightening.
 
 ## References

@@ -24,8 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--verify-model",
-        default="gpt-4o-mini",
-        help="Model that reads each page (default: gpt-4o-mini)",
+        default="gpt-5.4-mini",
+        help="Model that reads each page (default: gpt-5.4-mini)",
     )
     parser.add_argument(
         "--max-claims",

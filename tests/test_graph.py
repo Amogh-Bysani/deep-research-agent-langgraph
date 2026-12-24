@@ -14,6 +14,7 @@ from langgraph.types import Command
 
 from agent import ResearchSettings, build_graph, prompts, run_research
 from agent.cli import main
+from agent.report import parse_report
 from tests.conftest import fake_reply
 
 
@@ -148,7 +149,7 @@ def test_report_with_nothing_wrong_is_not_rewritten():
     drafts = model(WRITER=FIXED, COVE_REVISER=lambda prompt: pytest.fail("rewrote a correct report"))
     check = checker([], claims=["The ferry runs on weekdays"])
     state = run_research("q", search_provider=Search(), draft_model=drafts, verify_model=check)
-    assert state["report"].startswith(FIXED)
+    assert "The ferry runs on weekdays [1].\n\nTickets cost four dollars [2]." in state["report"]
     assert state["verification_results"][0]["status"] == "supported"
 
 
@@ -162,7 +163,30 @@ def test_corrections_stop_at_the_limit_and_the_problem_is_still_shown():
 def test_a_revision_that_loses_the_citations_is_thrown_away():
     broken = model(WRITER=DRAFT, COVE_REVISER="Sorry, I can't help with that.")
     state = run_research("q", search_provider=Search(), draft_model=broken, verify_model=checker([]))
-    assert state["report"].startswith(DRAFT)
+    assert "The ferry runs daily [1].\n\nTickets cost four dollars [2]." in state["report"]
+
+
+def test_the_source_list_is_the_real_one_whatever_the_model_writes():
+    renamed = DRAFT.replace("https://a.example", "Official Ferry Report").replace("https://b.example", "City Hall")
+    for cove in (False, True):
+        state = run_research(
+            "q", search_provider=Search(), draft_model=model(WRITER=renamed, COVE_REVISER=renamed),
+            verify_model=checker([]), enable_cove=cove,
+        )
+        assert "Official Ferry Report" not in state["report"] and state["report"].count("## Sources") == 1
+        _, listed = parse_report(state["report"])
+        assert [(s.number, s.title, s.url) for s in listed] == [
+            (i, s["title"], s["url"]) for i, s in enumerate(state["sources"], 1)
+        ]
+
+
+def test_the_checklist_says_when_some_sentences_were_not_checked():
+    def checklist(claims):
+        drafts = model(WRITER=FIXED)
+        return run_research("q", search_provider=Search(), draft_model=drafts, verify_model=checker([], claims))["report"]
+
+    assert "Checked 1 of the report's 2 cited sentences." in checklist(["Tickets cost four dollars"])
+    assert "not checked" not in checklist(["The ferry runs on weekdays", "Tickets cost four dollars"])
 
 
 # --- failures ---
