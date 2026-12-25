@@ -18,7 +18,7 @@ class AuditSettings:
 class ResearchSettings(AuditSettings):
     draft_model: str = "gpt-4o"
     search_provider: str = "tavily"  # or "stub", or any object with a search() method
-    max_searches: int = 6  # questions in the first round
+    max_searches: int = 6  # in the first round, up to half of them for original sources
     max_sources: int = 8
     min_unique_domains: int = 4
     max_rounds: int = 2  # search rounds; rounds after the first follow up on gaps

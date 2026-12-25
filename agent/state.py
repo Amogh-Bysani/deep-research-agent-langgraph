@@ -22,6 +22,12 @@ class Source(TypedDict):
     snippet: str
     content: str  # full page text when the search provider returns it, else the snippet
     published: str | None
+    kind: str  # who published it, e.g. "research"; empty if it wasn't rated
+
+class PageRating(TypedDict):
+    # a small model's view of a search result, from its address, title and opening words
+    fit: int  # 0 is about something else, 1 is partly about the question, 2 is about it
+    kind: str  # who published it, e.g. "research"
 
 class Note(TypedDict):
     # extracted factual notes from a source
@@ -64,6 +70,7 @@ class ResearchState(TypedDict, total=False):
 
     # search & sources
     search_results: Annotated[list[SearchResult], add]
+    page_ratings: dict[str, PageRating]  # every page found so far, by address
     sources: list[Source]
     notes: Annotated[list[Note], add]
     rounds: int  # search rounds finished

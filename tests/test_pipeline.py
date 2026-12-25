@@ -4,11 +4,12 @@ Pipeline behaviour - does the research graph use what the checks find?
 
 import json
 
+import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
 from agent import prompts
-from agent.extract import select_sources
+from agent.extract import read_rating, select_sources
 from agent.graph import run_research
 from agent.search import page_text
 from tests.conftest import fake_reply
@@ -50,6 +51,70 @@ def test_every_question_gets_a_source_before_any_gets_two():
     # sources already chosen keep their place, and so their citation numbers
     more = select_sources(found[2:], max_sources=5, chosen=first)
     assert more[:4] == first and more[4]["domain"] == "c1.example"
+
+
+def found(*pages):
+    # one search result per (address, fit, kind), and the ratings that go with them
+    results = [result(url, f"Words about {url} and nothing else.") for url, _, _ in pages]
+    return {"query": "q", "results": results}, {url: {"fit": fit, "kind": kind} for url, fit, kind in pages}
+
+
+def picked(*searches, **options):
+    ratings = {url: rating for _, rated in searches for url, rating in rated.items()}
+    sources = select_sources([search for search, _ in searches], ratings=ratings, **options)
+    return [s["url"].removeprefix("https://") for s in sources]
+
+
+def test_reliable_pages_come_first_and_other_topics_are_left_out():
+    search = found(
+        ("https://vendor.example", 2, "company"), ("https://feed.example", 0, "official"),
+        ("https://paper.example", 1, "news"), ("https://agency.example", 2, "official"),
+    )
+    assert picked(search, max_sources=8) == ["agency.example", "paper.example", "vendor.example"]
+
+
+def test_company_pages_only_fill_in_until_there_are_enough_sites():
+    good = [(f"https://good{i}.example", 2, "news") for i in range(2)]
+    weak = [(f"https://weak{i}.example", 2, "company") for i in range(5)]
+    assert picked(found(*weak, *good), min_unique_domains=3) == ["good0.example", "good1.example", "weak0.example"]
+    assert len(picked(found(*weak), min_unique_domains=4)) == 4  # still a report when nothing better exists
+
+
+def test_one_site_gets_extra_pages_only_when_nothing_else_is_left():
+    one_site = [(f"https://agency.example/{name}", 2, "official") for name in ("a", "b", "c")]
+    other = ("https://other.example", 1, "news")
+    assert picked(found(*one_site, other)) == [
+        "agency.example/a", "agency.example/b", "other.example", "agency.example/c",
+    ]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("filings.example/1338042/R17.htm", "filings.example/1535527/R17.htm"),
+    ("trials.example/NCT02945410/plan_000.pdf", "trials.example/NCT02846558/plan_000.pdf"),
+    ("news.example/2024", "news.example/reports/2024/storms"),
+    ("agency.example/reports/800-118", "agency.example/reports/800-118/chapter-two"),
+])
+def test_similar_addresses_can_be_different_documents(first, second):
+    search = found((f"https://{first}", 2, "official"), (f"https://{second}", 2, "official"))
+    assert picked(search) == [first, second]
+
+
+def test_a_paper_and_its_landing_page_are_one_source():
+    papers = [(f"https://{path}", 2, "research") for path in (
+        "nber.example/papers/w36067", "nber.example/files/w36067/w36067.pdf", "nber.example/papers/w35331",
+        "elsewhere.example/w36067",
+    )]
+    assert picked(found(*papers)) == [
+        "nber.example/papers/w36067", "nber.example/papers/w35331", "elsewhere.example/w36067",
+    ]
+
+
+@pytest.mark.parametrize("reply, rating", [
+    ([2, "news"], {"fit": 2, "kind": "news"}), ([0, "official"], {"fit": 0, "kind": "official"}),
+    ([3, "news"], None), ([2, "blog"], None), ("news", None), ([2, ["news"]], None), (None, None),
+])
+def test_only_usable_ratings_are_kept(reply, rating):
+    assert read_rating(reply) == rating
 
 
 def test_page_text_drops_menus():

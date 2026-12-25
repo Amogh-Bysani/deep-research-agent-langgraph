@@ -128,8 +128,10 @@ def render_audit(
     return "\n".join(lines) + "\n"
 
 
-def render_source_list(sources: list[ReportSource]) -> str:
-    return "\n".join(["## Sources", "", *(f"{s.number}. {_cell(s.title)} - {s.url}" for s in sources)])
+def render_source_list(sources: list[ReportSource], kinds: list[str]) -> str:
+    # `kinds` says who published each page, or is empty where that isn't known
+    lines = [f"{s.number}. {_cell(s.title)} - {s.url}" + (f" ({k})" if k else "") for s, k in zip(sources, kinds)]
+    return "\n".join(["## Sources", "", *lines])
 
 
 def render_checklist(checks: list[ClaimCheck], corrections: list[dict], cited: int, checked: int) -> str:

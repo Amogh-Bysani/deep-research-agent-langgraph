@@ -36,6 +36,9 @@ def fake_reply(messages) -> AIMessage:
         reply = json.dumps({"subquestions": ["What is it?", "Why does it matter?"], "outline": ["Basics"]})
     elif system == prompts.EXTRACTOR_SYSTEM:
         reply = json.dumps({"bullets": ["A fact"], "quote": None, "relevance": "On topic", "caveats": ["Stub data"]})
+    elif system == prompts.PAGE_RATER_SYSTEM:
+        numbers = re.findall(r"^(\d+)\. ", user, re.M)
+        reply = json.dumps({n: [2, "news"] for n in numbers})
     elif system == prompts.GAP_FINDER_SYSTEM:
         reply = json.dumps({"questions": []})
     elif system == prompts.COVE_COMPILER_SYSTEM:

@@ -32,6 +32,19 @@ python evals/origins_eval.py path/to/reuters
 python evals/origins_eval.py path/to/reuters --show 20   # read flagged pairs yourself
 ```
 
+## Picking sources
+
+The version before source rating and the current one were run on the same questions, up to the point where the report is written. All chosen pages were mixed together and labelled without showing which version chose them. A page counts as good if it is official, established research, news or reference, and helps answer the question.
+
+| Questions | Good sources before | Good sources now |
+|---|---|---|
+| 6, used to find problems | 11 of 42 (26%) | 25 of 39 (64%) |
+| 5 new ones, after fixing those | 9 of 32 (28%) | 24 of 30 (80%) |
+
+Rating the pages added about 3 seconds per run. The number of searches stayed about the same.
+
+An AI assistant did the labelling, each question was run once, and how to keep a sourdough starter alive got no good sources from either version. There is no script for this one, because the labels were made by hand.
+
 ## Checking claims
 
 `claims_eval.py` compares the checker with labels in `claims.json`: each claim is supported, partial, contradicted or not found on its page. The prompt was adjusted on 28 claims from 4 pages. These results are from 32 other claims on 4 other pages, each judged 3 times.

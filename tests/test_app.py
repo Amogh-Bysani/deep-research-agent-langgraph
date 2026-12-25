@@ -6,6 +6,7 @@ import pytest
 from langchain_core.runnables import RunnableLambda
 
 from agent import prompts
+from agent.search import StubSearch
 from tests.conftest import fake_reply
 
 pytest.importorskip("streamlit")
@@ -34,8 +35,15 @@ def test_run_shows_the_report_and_counts(app):
     press(app, "Run Research")
     assert "Stub report" in shown(app)
     assert {m.label: m.value for m in app.metric} == {
-        "Searches Run": "3", "Sources Used": "2", "Claims Supported": "1/1",
+        "Searches Run": "3", "Sources Used": "3", "Claims Supported": "1/1",
     }
+
+
+def test_sources_show_who_published_them(app, monkeypatch):
+    monkeypatch.setattr("agent.graph.get_search_provider", lambda name: StubSearch())
+    next(s for s in app.selectbox if s.label == "Search Provider").select("tavily").run()
+    press(app, "Run Research")
+    assert any(c.value.endswith(" · news") for c in app.caption)
 
 
 def test_plan_can_be_edited_first(app):

@@ -11,6 +11,7 @@ from langgraph.types import Command
 load_dotenv()
 
 from agent import ResearchSettings, build_graph
+from agent.extract import KIND_LABELS
 
 # Page config
 st.set_page_config(
@@ -191,7 +192,8 @@ elif state and state.values.get("status") == "complete":
     with st.expander(f"Sources ({len(sources)})", expanded=False):
         for i, source in enumerate(sources, 1):
             st.markdown(f"**[{i}]** [{source.get('title', 'Untitled')}]({source.get('url', '#')})")
-            st.caption(source.get("domain", ""))
+            kind = KIND_LABELS.get(source.get("kind") or "", "")
+            st.caption(" · ".join(part for part in (source.get("domain", ""), kind) if part))
     
     # Metadata footer
     st.divider()

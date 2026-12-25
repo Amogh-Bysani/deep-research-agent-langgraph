@@ -32,7 +32,7 @@ LangSmith integration was also a big factor. Being able to see the full trace of
 ```
 START
   -> plan_research -> review_plan (pauses if asked to)
-  -> search_web (one per question) -> choose_sources
+  -> search_web (one per question) -> rate_pages -> choose_sources
   -> read_source (one per page) -> find_gaps
         -> (gaps left) -> back to search_web
   -> draft_report
@@ -83,6 +83,9 @@ Choices worth knowing about:
 - **Grouping is per claim.** An article can quote a notice for one fact and do its own reporting for another, so a shared passage only merges two pages when the claim rests on that passage.
 - **Weak signs never merge pages.** A link, or matching figures, is shown as something to check.
 - **It never says "independent".** Finding nothing shared doesn't prove it, and people tend to trust a label like that.
+- **Original sources get their own searches.** Ordinary questions mostly brought back blogs, so the planner also writes up to half the searches for the site that first published the facts (`site:ntsb.gov` for an air accident).
+- **Fit and publisher are rated separately.** With one score, an official page about something else got in because it was official. Pages that don't fit are dropped, and company or personal pages only fill in when there aren't enough other sites.
+- **One site gets two pages until every other page has had a turn.** A paper's landing page and its PDF count as one source.
 - **Repeats are found before writing.** The writer is told which sources repeat each other, and reprints don't take up source slots.
 
 Other tools already check whether a cited page supports a claim (citeguard 0.1.3 and citefact 0.3.0, for example). Neither groups citations by shared source. Two 2026 papers describe why it matters: [Evidence Laundering](https://aclanthology.org/2026.emnlp-main.509/) and [Copies Are Not Confirmations](https://arxiv.org/abs/2611.09203).
@@ -95,6 +98,7 @@ Other tools already check whether a cited page supports a claim (citeguard 0.1.3
 | `plan` | Planner, or you at plan review | Search |
 | `outline` | Planner | Writer (optional structure hint) |
 | `search_results` | Search (joined) | Source choice, Gap check |
+| `page_ratings` | `rate_pages` | Source choice |
 | `sources` | Source choice | Reader, Writer, displayed in output |
 | `notes` | Reader (joined) | Gap check, Writer |
 | `open_questions` | Gap check | Search |
@@ -124,7 +128,7 @@ LangSmith tracing made debugging failures easier / tracking what was happening
 
 ## Known Shortcomings & Future Direction
 
-One thing I know that I currently haven't handled yet is a specific source quality scoring; I haven't adjusted for domain authority
+Source ratings come from a small model that sees only the address, title and first few lines, so they can be wrong, and there's no outside measure of a site's authority behind them
 The writer still decides which source each sentence cites, though the source list itself is now programmatic
 Report quality evaluations are mostly structural, eventually I'd want to build some analytical parameters to judge output on metrics
 The gap check trusts the model to say when notes are enough. I haven't measured how often the second round improves a report

@@ -66,7 +66,7 @@ def main():
         "--max-searches",
         type=int,
         default=6,
-        help="Max questions in the first round of searching (default: 6)",
+        help="Max searches in the first round (default: 6). Up to half look for original sources",
     )
     parser.add_argument(
         "--max-sources",

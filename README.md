@@ -5,6 +5,7 @@ A deep research agent built on LangGraph. It searches in parallel, goes back for
 ## Features
 
 - **Parallel steps**: every search, page and claim check is its own LangGraph task
+- **Source picking**: looks for original sources, rates every page it finds, and labels each source in the report (official, research, news, company page and so on)
 - **Search loop**: reviews its notes, then searches again for gaps
 - **Correction loop** (`--cove`): fixes claims their sources don't support, then checks the new wording
 - **Citation check as a subgraph**: `builder.add_node("check_citations", audit_graph)`
@@ -23,7 +24,7 @@ A deep research agent built on LangGraph. It searches in parallel, goes back for
 graph TD
     start([query]) --> plan[plan_research] --> review["review_plan<br/>(can pause for you)"]
     review --> search["search_web<br/>one per question"]
-    search --> choose[choose_sources] --> read["read_source<br/>one per page"] --> gaps{find_gaps}
+    search --> rate[rate_pages] --> choose[choose_sources] --> read["read_source<br/>one per page"] --> gaps{find_gaps}
     gaps -->|gaps left| search
     gaps -->|enough| draft[draft_report]
     draft -->|without --cove| finish[finish_report]
@@ -112,12 +113,12 @@ research "Your query here" \
 | Flag | Description |
 |------|-------------|
 | `--search-provider {tavily, stub}` | Search backend to use |
-| `--max-searches N` | Questions in the first round of searching (default 6) |
+| `--max-searches N` | Searches in the first round, up to half of them for original sources (default 6) |
 | `--max-rounds N` | Search rounds; later ones follow up on gaps with up to 3 questions each (default 2, use 1 to turn off) |
 | `--max-sources N` | Maximum sources to include |
 | `--style {default, executive, academic, bullet}` | Report format style |
 | `--model NAME` | Model that plans and writes (default `gpt-4o`) |
-| `--verify-model NAME` | Model that checks claims (default `gpt-5.4-mini`) |
+| `--verify-model NAME` | Model that rates pages and checks claims (default `gpt-5.4-mini`) |
 | `--review-plan` | Edit the planned searches before they run |
 | `--cove` | Check key claims against the pages they cite, and correct the report |
 | `--max-revisions N` | With `--cove`, how many times the report can be corrected (default 1) |
@@ -285,7 +286,8 @@ examples/          # Sample outputs
 
 ## Limitations
 
-- No explicit source authority scoring yet
+- Source ratings are a model's judgment, made from each page's address, title and first few lines. It sometimes calls a trade blog "news"
+- When only company or personal pages turn up, the report uses fewer sources, and the labels show it
 - The model decides which source each sentence cites. The source list itself is written by code
 - `--cove` checks up to 5 claims per round, not every sentence. The checklist says how many were checked
 - Claim checking has only been scored on a small set of labels, and no person has reviewed them

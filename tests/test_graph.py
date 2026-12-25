@@ -92,6 +92,62 @@ def test_gaps_are_searched_and_new_sources_are_added_at_the_end():
     assert "cost" in state["sources"][3]["url"] and "cost" not in state["sources"][2]["url"]
 
 
+def test_half_the_searches_go_to_original_sources():
+    plan = model(PLANNER={
+        "subquestions": [f"question {i}" for i in range(8)],
+        "source_searches": [f"report site:agency{i}.example" for i in range(5)],
+    })
+    for limit, questions, originals in ((6, 3, 3), (3, 2, 1), (1, 1, 0)):
+        search = Search()
+        run_research(
+            "q", search_provider=search, draft_model=plan, enable_cove=False, max_rounds=1, max_searches=limit,
+        )
+        assert sum("site:" in q for q in search.queries) == originals
+        assert sum("site:" not in q for q in search.queries) == questions
+
+
+def test_ratings_decide_what_is_read_and_are_shown_in_the_report():
+    def rate(prompt):
+        lines = re.findall(r"^(\d+)\. (\S+)", prompt, re.M)
+        return {n: [2, "official"] if url.endswith("-2.example/") else [0, "company"] for n, url in lines}
+
+    state = run_research("q", search_provider=Search(), verify_model=model(PAGE_RATER=rate), enable_cove=False)
+    assert len(state["sources"]) == 2 and all(s["url"].endswith("-2.example/") for s in state["sources"])
+    assert state["report"].count("-2.example/ (official)") == 2
+
+
+@pytest.mark.parametrize("reply", ["not json", "[]", {"1": "news", "7": [2]}])
+def test_unusable_ratings_fall_back_to_search_order(reply):
+    state = run_research("q", search_provider=Search(), verify_model=model(PAGE_RATER=reply), enable_cove=False)
+    assert [s["title"] for s in state["sources"]] == [
+        "What is it? 1", "Why does it matter? 1", "What is it? 2", "Why does it matter? 2",
+    ]
+    assert state["sources"][0]["kind"] == ""
+
+
+def test_pages_that_all_miss_the_topic_leave_no_report_except_offline():
+    def reject(prompt):
+        return {n: [0, "news"] for n in re.findall(r"^(\d+)\. ", prompt, re.M)}
+
+    for provider, found in ((Search(), False), ("stub", True)):
+        state = run_research("q", search_provider=provider, verify_model=model(PAGE_RATER=reject), enable_cove=False)
+        assert bool(state["sources"]) == found
+        assert ("no report was written" in state["report"]) != found
+
+
+def test_the_reader_sees_the_part_of_a_long_document_that_matters():
+    class Report:
+        def search(self, query, max_results=5):
+            filler = "This chapter lists the members of the committee and the dates of its meetings. " * 300
+            text = filler + "Ferry ridership fell by 41 percent after the bridge opened. " + filler
+            return [{"url": "https://a.example/", "title": "Report", "content": "Ferry ridership", "raw_content": text}]
+
+    read = []
+    reader = model(EXTRACTOR=lambda prompt: read.append(prompt) or {"bullets": ["x"]})
+    run_research("ferry ridership", search_provider=Report(), draft_model=reader, enable_cove=False, max_rounds=1)
+    assert "41 percent" in read[0] and len(read[0].split()) < 1500
+
+
 def test_search_rounds_are_limited():
     endless = model(GAP_FINDER=lambda prompt: {"questions": [f"More after {prompt.count('- ')}?"]})
     state = run_research("q", search_provider=Search(), draft_model=endless, enable_cove=False, max_rounds=3, max_sources=50)

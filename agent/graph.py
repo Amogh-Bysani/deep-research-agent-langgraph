@@ -1,7 +1,7 @@
 """
 LangGraph definition for the research agent
 
-    plan -> review plan -> search (one step per question) -> choose sources
+    plan -> review plan -> search (one step per question) -> rate pages -> choose sources
          -> read (one step per source) -> find gaps -> back to search, or draft
     draft -> pick claims -> search for evidence (one step per claim) -> citation check
          -> revise and check again, or finish
@@ -17,10 +17,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Send, interrupt
 
-from .audit import ClaimCheck, describe_link
+from .audit import ClaimCheck, describe_link, pick_excerpts
 from .audit_graph import audit_graph
 from .errors import RETRY, is_rejected
-from .extract import format_notes_for_report, formatted_sources_list, select_sources
+from .extract import (
+    KIND_LABELS, count_kinds, format_notes_for_report, format_pages_for_rating, formatted_sources_list,
+    read_rating, select_sources,
+)
 from .llm import ask, parse_json, strip_fences
 from .origins import Page, find_page_links, normalize_url
 from .prompts import (
@@ -28,6 +31,7 @@ from .prompts import (
     COVE_REVISER_SYSTEM, COVE_REVISER_USER,
     EXTRACTOR_SYSTEM, EXTRACTOR_USER,
     GAP_FINDER_SYSTEM, GAP_FINDER_USER,
+    PAGE_RATER_SYSTEM, PAGE_RATER_USER,
     PLANNER_SYSTEM, PLANNER_USER,
     REPORT_STYLE_HEADERS, WRITER_SYSTEM, WRITER_USER,
 )
@@ -39,7 +43,8 @@ from .state import Claim, Note, ResearchInput, ResearchState
 
 MAX_FOLLOW_UPS = 3  # questions per round after the first
 MAX_VERIFIED_CLAIMS = 5  # each one costs a search plus a model call per page
-EXTRACT_CHARS = 6000  # how much of each page the extractor reads
+EXTRACT_WORDS = 1200  # how much of each page the extractor reads
+RESULTS_PER_SEARCH = 10  # more to pick from; Tavily charges per search, not per result
 EXTRA_PAGE = 1000  # pages the report doesn't cite are numbered from here, so a made-up [12] can't match one
 MAX_CONCURRENCY = 8
 MAX_STEPS = 100  # LangGraph's own stop for runaway loops, well above any allowed setting
@@ -74,7 +79,13 @@ def plan_research(state: ResearchState, runtime: Runtime[ResearchSettings]) -> d
 
     parsed = parse_json(content)
     if parsed:
-        plan = [q for q in parsed.get("subquestions") or [] if isinstance(q, str) and q.strip()]
+        questions, originals = (
+            [q.strip() for q in parsed.get(key) or [] if isinstance(q, str) and q.strip()]
+            for key in ("subquestions", "source_searches")
+        )
+        # up to half the searches go straight to where the facts were first published
+        originals = originals[:settings.max_searches // 2]
+        plan = questions[:settings.max_searches - len(originals)] + originals
         outline = [str(section) for section in parsed.get("outline") or []]
     else:
         # plaintext fallback by newline
@@ -107,7 +118,7 @@ def search_each_question(state: ResearchState) -> list[Send]:
 def search_web(task: dict, runtime: Runtime[ResearchSettings]) -> dict[str, Any]:
     question = task["question"]
     runtime.stream_writer(f"Searching: {question}")
-    return {"search_results": [_search(question, runtime, max_results=5)]}
+    return {"search_results": [_search(question, runtime, RESULTS_PER_SEARCH)]}
 
 
 def _search(query: str, runtime: Runtime[ResearchSettings], max_results: int) -> dict:
@@ -120,8 +131,34 @@ def _search(query: str, runtime: Runtime[ResearchSettings], max_results: int) ->
         return {"query": query, "results": []}
 
 
+def rate_pages(state: ResearchState, runtime: Runtime[ResearchSettings]) -> dict[str, Any]:
+    # waits for every search, then has the small model rate each page
+    if _settings(runtime).search_provider == "stub":
+        return {}  # its pages are made up, so a real model would reject them all
+    known = state.get("page_ratings") or {}
+    found = {
+        r["url"]: r for search in state["search_results"] for r in search["results"]
+        if r.get("url") and r["url"] not in known
+    }
+    if not found:
+        return {}
+    runtime.stream_writer(f"Rating {len(found)} pages")
+    pages = list(found.values())
+    try:
+        reply = parse_json(ask(_settings(runtime).verify_model, PAGE_RATER_SYSTEM, PAGE_RATER_USER.format(
+            query=state["query"], pages=format_pages_for_rating(pages),
+        ))) or {}
+    except Exception as error:
+        if not is_rejected(error):
+            raise
+        reply = {}
+    # a page without a usable rating is picked by its place in the search results
+    ratings = {p["url"]: read_rating(reply.get(str(i))) for i, p in enumerate(pages, 1)}
+    return {"page_ratings": known | {url: r for url, r in ratings.items() if r}}
+
+
 def choose_sources(state: ResearchState, runtime: Runtime[ResearchSettings]) -> dict[str, Any]:
-    # waits for every search, then picks what to read
+    # picks what to read
     settings = _settings(runtime)
     rounds = state.get("rounds", 0) + 1
     limit = settings.max_sources
@@ -135,8 +172,12 @@ def choose_sources(state: ResearchState, runtime: Runtime[ResearchSettings]) -> 
         max_sources=limit,
         min_unique_domains=settings.min_unique_domains,
         chosen=chosen,
+        ratings=state.get("page_ratings"),
     )
-    runtime.stream_writer(f"Sources chosen: {len(sources) - len(chosen)} new, {len(sources)} in total")
+    kinds = count_kinds(sources)
+    runtime.stream_writer(
+        f"Sources chosen: {len(sources) - len(chosen)} new, {len(sources)} in total" + (f" ({kinds})" if kinds else "")
+    )
     return {"sources": sources, "rounds": rounds, "status": "reading"}
 
 
@@ -151,12 +192,14 @@ def read_each_new_source(state: ResearchState) -> list[Send] | str:
 def read_source(task: dict, runtime: Runtime[ResearchSettings]) -> dict[str, Any]:
     source = task["source"]
     runtime.stream_writer(f"Reading {source['domain']}: {source['title']}")
+    # long reports open with covers and contents pages, so read the parts that match the question
+    content, _ = pick_excerpts(source["content"], f"{task['query']} {source['snippet']}", EXTRACT_WORDS)
     try:
         content = strip_fences(ask(_settings(runtime).draft_model, EXTRACTOR_SYSTEM, EXTRACTOR_USER.format(
             query=task["query"],
             url=source["url"],
             title=source["title"],
-            content=source["content"][:EXTRACT_CHARS],
+            content=content,
         )))
     except Exception as error:
         if not is_rejected(error):
@@ -393,7 +436,7 @@ def finish_report(state: ResearchState) -> dict[str, Any]:
         # written here because models drop links and rename pages when they write it
         sections.append(render_source_list([
             ReportSource(i, s["title"], s["url"]) for i, s in enumerate(state["sources"], 1)
-        ]))
+        ], [KIND_LABELS.get(s.get("kind") or "", "") for s in state["sources"]]))
     if results or state["corrections"]:
         sentences = [s.text for s in parse_report(report)[0]]
         checked = {r["sentence"] for r in results}
@@ -418,6 +461,7 @@ def build_graph(checkpointer=None):
     builder.add_node("plan_research", plan_research, retry_policy=RETRY)
     builder.add_node("review_plan", review_plan)
     builder.add_node("search_web", search_web, retry_policy=RETRY)
+    builder.add_node("rate_pages", rate_pages, retry_policy=RETRY)
     builder.add_node("choose_sources", choose_sources)
     builder.add_node("read_source", read_source, retry_policy=RETRY)
     builder.add_node("find_gaps", find_gaps, retry_policy=RETRY)
@@ -434,7 +478,8 @@ def build_graph(checkpointer=None):
     builder.add_edge(START, "plan_research")
     builder.add_edge("plan_research", "review_plan")
     builder.add_conditional_edges("review_plan", search_each_question, ["search_web"])
-    builder.add_edge("search_web", "choose_sources")
+    builder.add_edge("search_web", "rate_pages")
+    builder.add_edge("rate_pages", "choose_sources")
     builder.add_conditional_edges("choose_sources", read_each_new_source, ["read_source", "find_gaps"])
     builder.add_edge("read_source", "find_gaps")
     builder.add_conditional_edges("find_gaps", search_gaps_or_draft, ["search_web", "draft_report"])
